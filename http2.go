@@ -202,9 +202,16 @@ func (proxy *ProxyHttpServer) handleH2MitmStream(
 
 	if resp.Body != nil {
 		if shouldFlushStreaming(resp) {
-			// Streaming (gRPC/Connect/SSE/chunked): flush each chunk so it reaches the
-			// client as it arrives. Mirrors net/http/httputil.ReverseProxy.flushInterval.
+			// Streaming (gRPC/Connect/SSE/chunked): flush headers and each chunk so
+			// they reach the client immediately. Mirrors ReverseProxy.flushInterval
+			// for the streaming decision and the initial flush timer in
+			// ReverseProxy.copyResponse, which releases headers even when the first
+			// body write is delayed. Unlike the stdlib we skip bodiless responses
+			// to avoid forcing chunked framing.
 			rc := http.NewResponseController(w)
+			if responseBodyAllowed(r, resp) && resp.Body != http.NoBody {
+				_ = rc.Flush()
+			}
 			buf := make([]byte, 32*1024)
 			for {
 				nr, er := resp.Body.Read(buf)
