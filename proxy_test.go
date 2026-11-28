@@ -1745,3 +1745,76 @@ func TestMitmConnectNormalizesDefaultPortInURL(t *testing.T) {
 	assert.NotContains(t, urlStr, ":443",
 		"Expected req.URL.String() to not contain ':443'")
 }
+
+// TestStreamingHeadersFlushedBeforeBody verifies that the proxy flushes the
+// response headers before reading the body for streaming responses. Streaming
+// endpoints such as SSE send 200 OK immediately and emit events later, so a
+// buffered WriteHeader would leave the client waiting for the headers.
+func TestStreamingHeadersFlushedBeforeBody(t *testing.T) {
+	for _, useH2 := range []bool{false, true} {
+		name := "http"
+		if useH2 {
+			name = "http2-mitm"
+		}
+		t.Run(name, func(t *testing.T) {
+			eventCtx, cancelEvent := context.WithCancel(context.Background())
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_ = http.NewResponseController(w).Flush()
+
+				<-eventCtx.Done()
+				_, _ = w.Write([]byte("data: ready\n\n"))
+			})
+			backend := httptest.NewUnstartedServer(handler)
+			backend.EnableHTTP2 = useH2
+			if useH2 {
+				backend.StartTLS()
+			} else {
+				backend.Start()
+			}
+			defer backend.Close()
+
+			proxy := goproxy.NewProxyHttpServer()
+			proxy.AllowHTTP2 = useH2
+			proxy.Tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+			proxy.Tr.ForceAttemptHTTP2 = useH2
+			proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
+			proxyServer := httptest.NewServer(proxy)
+			defer proxyServer.Close()
+			// Registered last so it runs first on test exit, unblocking the
+			// handler even when the test fails before releasing the event.
+			defer cancelEvent()
+
+			proxyURL, err := url.Parse(proxyServer.URL)
+			require.NoError(t, err)
+			client := &http.Client{
+				Transport: &http.Transport{
+					Proxy:             http.ProxyURL(proxyURL),
+					TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+					ForceAttemptHTTP2: useH2,
+				},
+				Timeout: 5 * time.Second,
+			}
+
+			req, err := http.NewRequestWithContext(
+				context.Background(),
+				http.MethodGet,
+				backend.URL+"/events",
+				http.NoBody,
+			)
+			require.NoError(t, err)
+
+			// The client must receive 200 OK before the first SSE event is emitted.
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+
+			cancelEvent()
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			assert.Equal(t, "data: ready\n\n", string(body))
+		})
+	}
+}
