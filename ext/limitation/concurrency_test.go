@@ -19,9 +19,7 @@ const maximumDuration = 100 * time.Millisecond
 // so the limiter releases its slot and no goroutine is left behind.
 func newRequest(t *testing.T) *http.Request {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	return (&http.Request{Host: "test.com"}).WithContext(ctx)
+	return (&http.Request{Host: "test.com"}).WithContext(t.Context())
 }
 
 // handleAsync runs limiter.Handle in a goroutine and returns a channel that is

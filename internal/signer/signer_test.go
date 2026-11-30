@@ -99,14 +99,14 @@ func TestSignerEcdsaX509(t *testing.T) {
 }
 
 func BenchmarkSignRsa(b *testing.B) {
-	for range b.N {
+	for b.Loop() {
 		_, err := signer.SignHost(goproxy.GoproxyCa, signedHosts)
 		require.NoError(b, err)
 	}
 }
 
 func BenchmarkSignEcdsa(b *testing.B) {
-	for range b.N {
+	for b.Loop() {
 		_, err := signer.SignHost(ecdsaCA, signedHosts)
 		require.NoError(b, err)
 	}

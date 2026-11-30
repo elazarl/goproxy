@@ -464,6 +464,10 @@ func TestChunkedResponse(t *testing.T) {
 	go func() {
 		for i := 0; i < 2; i++ {
 			c, err := l.Accept()
+			if errors.Is(err, net.ErrClosed) {
+				// The test ended before the second request.
+				return
+			}
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -513,7 +517,12 @@ func TestChunkedResponse(t *testing.T) {
 	client, _ := testutil.NewProxy(t, proxy)
 
 	assert.Equal(t, strings.ReplaceAll(expected, "e", "E"), string(testutil.GetOrFail(t, client, upstreamURL)))
-	require.NoError(t, <-handlerErr)
+	select {
+	case err := <-handlerErr:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "OnResponse handler was not called")
+	}
 }
 
 // doubleBody is an OnResponse handler that repeats the body twice.
@@ -561,6 +570,9 @@ func TestGoproxyHijackConnect(t *testing.T) {
 	proxy := goproxy.NewProxyHttpServer()
 	proxy.OnRequest(goproxy.ReqHostIs(srv.Listener.Addr().String())).
 		HijackConnect(func(req *http.Request, client net.Conn, ctx *goproxy.ProxyCtx) {
+			// Close the client connection on every path, so the test does not
+			// wait for a response that never comes.
+			defer client.Close()
 			getReq, err := http.NewRequestWithContext(req.Context(), http.MethodGet, (&url.URL{
 				Scheme: "http",
 				Host:   req.URL.Host,
@@ -577,7 +589,6 @@ func TestGoproxyHijackConnect(t *testing.T) {
 			}
 			hijackErr <- resp.Write(client)
 			_ = resp.Body.Close()
-			_ = client.Close()
 		})
 	client, l := testutil.NewProxy(t, proxy)
 
@@ -636,6 +647,9 @@ func TestCurlMinusP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skipf("curl is not available: %v", err)
+	}
 	cmd := exec.CommandContext(ctx, "curl", "-p", "-sS", "--proxy", l.URL, srv.URL+"/bobo")
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -781,7 +795,7 @@ func TestSimpleHttpRequest(t *testing.T) {
 
 	resp = doGet(t, &client, "http://example.invalid")
 	_ = resp.Body.Close()
-	assert.NotNil(t, resp, "no response requesting invalid http site")
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode, "unexpected status requesting invalid http site")
 
 	proxy.OnResponse(goproxy.UrlMatches(regexp.MustCompile(".*"))).DoFunc(
 		func(resp *http.Response, ctx *goproxy.ProxyCtx) *http.Response {
@@ -790,7 +804,7 @@ func TestSimpleHttpRequest(t *testing.T) {
 
 	resp = doGet(t, &client, "http://example.invalid")
 	_ = resp.Body.Close()
-	assert.NotNil(t, resp, "no response requesting invalid http site")
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode, "unexpected status requesting invalid http site")
 }
 
 func TestResponseContentLength(t *testing.T) {

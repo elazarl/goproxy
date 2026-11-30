@@ -2,7 +2,6 @@
 package testutil
 
 import (
-	"context"
 	"crypto/tls"
 	"io"
 	"net/http"
@@ -42,24 +41,16 @@ func NewProxyClient(t *testing.T, proxyURL string) *http.Client {
 	}}
 }
 
-// Get performs a GET request and returns the response body.
-func Get(client *http.Client, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
-}
-
-// GetOrFail performs a GET request and fails the test on any error.
+// GetOrFail performs a GET request and returns the response body. It fails
+// the test on any error.
 func GetOrFail(t *testing.T, client *http.Client, url string) []byte {
 	t.Helper()
-	body, err := Get(client, url)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
 	require.NoError(t, err, "cannot fetch %s", url)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err, "cannot read the body of %s", url)
 	return body
 }
