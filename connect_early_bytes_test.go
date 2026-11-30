@@ -1,7 +1,6 @@
 package goproxy_test
 
 import (
-	"context"
 	"crypto/tls"
 	"io"
 	"net"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/elazarl/goproxy"
+	"github.com/elazarl/goproxy/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +26,7 @@ func clientHelloRecord(t *testing.T, serverName string) []byte {
 	defer func() { _ = b.Close() }()
 	go func() {
 		client := tls.Client(a, &tls.Config{ServerName: serverName, InsecureSkipVerify: true})
-		_ = client.HandshakeContext(context.Background())
+		_ = client.HandshakeContext(t.Context())
 	}()
 	require.NoError(t, b.SetReadDeadline(time.Now().Add(5*time.Second)))
 	head := make([]byte, 5)
@@ -41,80 +41,49 @@ func clientHelloRecord(t *testing.T, serverName string) []byte {
 
 // A client may send its first bytes in the same write as the CONNECT request (a TLS ClientHello, for
 // instance). They are read off the socket into the HTTP server's buffer while the request is parsed, and
-// the tunnel must start with them.
+// the tunnel must start with them. The MITM path has the same problem: after answering CONNECT the proxy
+// performs a TLS handshake, and the ClientHello must be replayed there too.
 func TestConnectEarlyClientBytes(t *testing.T) {
 	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"} {
 		t.Setenv(k, "")
 	}
 	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	defer backend.Close()
-
-	proxy := goproxy.NewProxyHttpServer()
-	proxyServer := httptest.NewServer(proxy)
-	defer proxyServer.Close()
-
+	t.Cleanup(backend.Close)
 	backendURL, err := url.Parse(backend.URL)
 	require.NoError(t, err)
-	proxyURL, err := url.Parse(proxyServer.URL)
-	require.NoError(t, err)
 
-	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", proxyURL.Host)
-	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	for _, tc := range []struct {
+		name string
+		mitm bool
+	}{
+		{name: "tunnel"},
+		{name: "mitm", mitm: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := goproxy.NewProxyHttpServer()
+			if tc.mitm {
+				proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
+			}
+			_, proxyServer := testutil.NewProxy(t, proxy)
 
-	// The CONNECT request and the ClientHello in one write
-	connect := "CONNECT " + backendURL.Host + " HTTP/1.1\r\nHost: " + backendURL.Host + "\r\n\r\n"
-	_, err = conn.Write(append([]byte(connect), clientHelloRecord(t, "example.com")...))
-	require.NoError(t, err)
+			conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxyServer.Listener.Addr().String())
+			require.NoError(t, err)
+			defer func() { _ = conn.Close() }()
+			require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
 
-	head := readHTTPHead(t, conn)
-	require.True(t, strings.HasPrefix(head, "HTTP/1.1 200") || strings.HasPrefix(head, "HTTP/1.0 200"), head)
+			// The CONNECT request and the ClientHello in one write
+			connect := "CONNECT " + backendURL.Host + " HTTP/1.1\r\nHost: " + backendURL.Host + "\r\n\r\n"
+			_, err = conn.Write(append([]byte(connect), clientHelloRecord(t, "example.com")...))
+			require.NoError(t, err)
 
-	// The server answers the ClientHello with a ServerHello: a TLS handshake record
-	b := make([]byte, 1)
-	_, err = io.ReadFull(conn, b)
-	require.NoError(t, err, "no answer to the ClientHello sent with the CONNECT request")
-	assert.Equal(t, byte(0x16), b[0])
-}
+			head := readHTTPHead(t, conn)
+			require.True(t, strings.HasPrefix(head, "HTTP/1.1 200 "), head)
 
-// The MITM path has the same early-bytes problem: after answering CONNECT the
-// proxy performs a TLS handshake, but a ClientHello sent in the same write as
-// the CONNECT request is still in the hijacked reader and must be replayed there
-// too.
-func TestMitmConnectEarlyClientBytes(t *testing.T) {
-	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"} {
-		t.Setenv(k, "")
+			// The server (or the proxy, for MITM) answers the ClientHello with a ServerHello: a TLS handshake record
+			b := make([]byte, 1)
+			_, err = io.ReadFull(conn, b)
+			require.NoError(t, err, "no answer to the ClientHello sent with the CONNECT request")
+			assert.Equal(t, byte(0x16), b[0])
+		})
 	}
-	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	defer backend.Close()
-
-	proxy := goproxy.NewProxyHttpServer()
-	proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
-	proxyServer := httptest.NewServer(proxy)
-	defer proxyServer.Close()
-
-	backendURL, err := url.Parse(backend.URL)
-	require.NoError(t, err)
-	proxyURL, err := url.Parse(proxyServer.URL)
-	require.NoError(t, err)
-
-	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", proxyURL.Host)
-	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
-
-	// The CONNECT request and the ClientHello in one write
-	connect := "CONNECT " + backendURL.Host + " HTTP/1.1\r\nHost: " + backendURL.Host + "\r\n\r\n"
-	_, err = conn.Write(append([]byte(connect), clientHelloRecord(t, "example.com")...))
-	require.NoError(t, err)
-
-	head := readHTTPHead(t, conn)
-	require.True(t, strings.HasPrefix(head, "HTTP/1.1 200") || strings.HasPrefix(head, "HTTP/1.0 200"), head)
-
-	// The proxy answers the ClientHello with a ServerHello: a TLS handshake record
-	b := make([]byte, 1)
-	_, err = io.ReadFull(conn, b)
-	require.NoError(t, err, "no answer to the ClientHello sent with the CONNECT request")
-	assert.Equal(t, byte(0x16), b[0])
 }

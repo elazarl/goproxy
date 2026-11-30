@@ -2,7 +2,6 @@ package goproxy_test
 
 import (
 	"bufio"
-	"context"
 	"crypto/tls"
 	"io"
 	"net"
@@ -58,12 +57,12 @@ func TestMitmConnectionClose(t *testing.T) {
 
 			// A raw client is required here: http.Transport closes the connection
 			// itself on "Connection: close", so it can't tell whether the proxy did.
-			conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", proxySrv.Listener.Addr().String())
+			conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxySrv.Listener.Addr().String())
 			require.NoError(t, err)
 			defer conn.Close()
 			require.NoError(t, conn.SetDeadline(time.Now().Add(10*time.Second)))
 
-			connectReq, err := http.NewRequestWithContext(context.Background(), http.MethodConnect, upstream.URL, nil)
+			connectReq, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, upstream.URL, nil)
 			require.NoError(t, err)
 			require.NoError(t, connectReq.Write(conn))
 			connectResp, err := http.ReadResponse(bufio.NewReader(conn), connectReq)
@@ -71,8 +70,8 @@ func TestMitmConnectionClose(t *testing.T) {
 			require.Equal(t, http.StatusOK, connectResp.StatusCode)
 
 			tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
-			require.NoError(t, tlsConn.HandshakeContext(context.Background()))
-			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, upstream.URL, http.NoBody)
+			require.NoError(t, tlsConn.HandshakeContext(t.Context()))
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, upstream.URL, http.NoBody)
 			require.NoError(t, err)
 			req.Close = tc.requestClose
 			require.NoError(t, req.Write(tlsConn))
