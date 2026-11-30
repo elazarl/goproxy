@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"flag"
 	"fmt"
@@ -90,9 +89,12 @@ func main() {
 			tlsConn, err := vhost.TLS(c)
 			if err != nil {
 				log.Printf("Error accepting new connection - %v", err)
+				c.Close()
+				return
 			}
 			if tlsConn.Host() == "" {
 				log.Printf("Cannot support non-SNI enabled clients")
+				tlsConn.Close()
 				return
 			}
 			connectReq := &http.Request{
@@ -105,7 +107,7 @@ func main() {
 				Header:     make(http.Header),
 				RemoteAddr: c.RemoteAddr().String(),
 			}
-			resp := dumbResponseWriter{tlsConn}
+			resp := &dumbResponseWriter{Conn: tlsConn}
 			proxy.ServeHTTP(resp, connectReq)
 		}(c)
 	}
@@ -130,23 +132,29 @@ func connectDial(ctx context.Context, proxy *goproxy.ProxyHttpServer, network, a
 
 type dumbResponseWriter struct {
 	net.Conn
+	connectRespSkipped bool
 }
 
-func (dumb dumbResponseWriter) Header() http.Header {
+func (dumb *dumbResponseWriter) Header() http.Header {
 	panic("Header() should not be called on this ResponseWriter")
 }
 
-func (dumb dumbResponseWriter) Write(buf []byte) (int, error) {
-	if bytes.Equal(buf, []byte("HTTP/1.0 200 OK\r\n\r\n")) {
-		return len(buf), nil // throw away the HTTP OK response from the faux CONNECT request
+func (dumb *dumbResponseWriter) Write(buf []byte) (int, error) {
+	// The first write is always the "200 OK" response to the faux CONNECT
+	// request. The client did not send a CONNECT request, thus do not send this
+	// response to the client. Do not compare the bytes of the response: the
+	// HTTP version in it is different between goproxy releases.
+	if !dumb.connectRespSkipped {
+		dumb.connectRespSkipped = true
+		return len(buf), nil
 	}
 	return dumb.Conn.Write(buf)
 }
 
-func (dumb dumbResponseWriter) WriteHeader(code int) {
+func (dumb *dumbResponseWriter) WriteHeader(code int) {
 	panic("WriteHeader() should not be called on this ResponseWriter")
 }
 
-func (dumb dumbResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+func (dumb *dumbResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return dumb, bufio.NewReadWriter(bufio.NewReader(dumb), bufio.NewWriter(dumb)), nil
 }
