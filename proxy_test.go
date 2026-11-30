@@ -329,6 +329,8 @@ func TestNoProxyHeaders(t *testing.T) {
 	resp, err := client.Do(req)
 	require.NoError(t, err)
 	_ = resp.Body.Close()
+	// The checks are in the backend handler. Make sure the request got there.
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestNoProxyHeadersHttps(t *testing.T) {
@@ -345,6 +347,8 @@ func TestNoProxyHeadersHttps(t *testing.T) {
 	resp, err := client.Do(req)
 	require.NoError(t, err)
 	_ = resp.Body.Close()
+	// The checks are in the backend handler. Make sure the request got there.
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestRemoveProxyHeadersConnectionTokens(t *testing.T) {
