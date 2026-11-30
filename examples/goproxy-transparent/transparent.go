@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"flag"
 	"fmt"
@@ -22,9 +21,17 @@ func orPanic(err error) {
 	}
 }
 
-func newTransparentProxy(verbose bool) *goproxy.ProxyHttpServer {
+func main() {
+	verbose := flag.Bool("v", true, "should every proxy request be logged to stdout")
+	http_addr := flag.String("httpaddr", ":3129", "proxy http listen address")
+	https_addr := flag.String("httpsaddr", ":3128", "proxy https listen address")
+	flag.Parse()
+
 	proxy := goproxy.NewProxyHttpServer()
-	proxy.Verbose = verbose
+	proxy.Verbose = *verbose
+	if proxy.Verbose {
+		log.Printf("Server starting up! - configured to listen on http interface %s and https interface %s", *http_addr, *https_addr)
+	}
 
 	proxy.NonproxyHandler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Host == "" {
@@ -62,57 +69,6 @@ func newTransparentProxy(verbose bool) *goproxy.ProxyHttpServer {
 				orPanic(clientBuf.Flush())
 			}
 		})
-	return proxy
-}
-
-func handleTLSConn(c net.Conn, proxy *goproxy.ProxyHttpServer) {
-	tlsConn, err := vhost.TLS(c)
-	if err != nil {
-		log.Printf("Error accepting new connection - %v", err)
-		if tlsConn != nil {
-			_ = tlsConn.Close()
-		} else {
-			_ = c.Close()
-		}
-		return
-	}
-	host := tlsConn.Host()
-	if host == "" {
-		log.Printf("Cannot support non-SNI enabled clients")
-		_ = tlsConn.Close()
-		return
-	}
-	var remoteAddr string
-	if c.RemoteAddr() != nil {
-		remoteAddr = c.RemoteAddr().String()
-	}
-	connectReq := &http.Request{
-		Method:     http.MethodConnect,
-		Proto:      "HTTP/1.1",
-		ProtoMajor: 1,
-		ProtoMinor: 1,
-		URL: &url.URL{
-			Opaque: host,
-			Host:   net.JoinHostPort(host, "443"),
-		},
-		Host:       host,
-		Header:     make(http.Header),
-		RemoteAddr: remoteAddr,
-	}
-	resp := &dumbResponseWriter{Conn: tlsConn}
-	proxy.ServeHTTP(resp, connectReq)
-}
-
-func main() {
-	verbose := flag.Bool("v", true, "should every proxy request be logged to stdout")
-	http_addr := flag.String("httpaddr", ":3129", "proxy http listen address")
-	https_addr := flag.String("httpsaddr", ":3128", "proxy https listen address")
-	flag.Parse()
-
-	proxy := newTransparentProxy(*verbose)
-	if proxy.Verbose {
-		log.Printf("Server starting up! - configured to listen on http interface %s and https interface %s", *http_addr, *https_addr)
-	}
 
 	go func() {
 		log.Fatalln(http.ListenAndServe(*http_addr, proxy))
@@ -129,13 +85,37 @@ func main() {
 			log.Printf("Error accepting new connection - %v", err)
 			continue
 		}
-		go handleTLSConn(c, proxy)
+		go func(c net.Conn) {
+			tlsConn, err := vhost.TLS(c)
+			if err != nil {
+				log.Printf("Error accepting new connection - %v", err)
+				c.Close()
+				return
+			}
+			if tlsConn.Host() == "" {
+				log.Printf("Cannot support non-SNI enabled clients")
+				tlsConn.Close()
+				return
+			}
+			connectReq := &http.Request{
+				Method: http.MethodConnect,
+				URL: &url.URL{
+					Opaque: tlsConn.Host(),
+					Host:   net.JoinHostPort(tlsConn.Host(), "443"),
+				},
+				Host:       tlsConn.Host(),
+				Header:     make(http.Header),
+				RemoteAddr: c.RemoteAddr().String(),
+			}
+			resp := &dumbResponseWriter{Conn: tlsConn}
+			proxy.ServeHTTP(resp, connectReq)
+		}(c)
 	}
 }
 
 // copied/converted from https.go
 func dial(ctx context.Context, proxy *goproxy.ProxyHttpServer, network, addr string) (c net.Conn, err error) {
-	if proxy.Tr != nil && proxy.Tr.DialContext != nil {
+	if proxy.Tr.DialContext != nil {
 		return proxy.Tr.DialContext(ctx, network, addr)
 	}
 	var d net.Dialer
@@ -160,11 +140,13 @@ func (dumb *dumbResponseWriter) Header() http.Header {
 }
 
 func (dumb *dumbResponseWriter) Write(buf []byte) (int, error) {
-	if !dumb.connectRespSkipped &&
-		(bytes.Equal(buf, []byte("HTTP/1.1 200 OK\r\n\r\n")) ||
-			bytes.Equal(buf, []byte("HTTP/1.0 200 OK\r\n\r\n"))) {
+	// The first write is always the "200 OK" response to the faux CONNECT
+	// request. The client did not send a CONNECT request, thus do not send this
+	// response to the client. Do not compare the bytes of the response: the
+	// HTTP version in it is different between goproxy releases.
+	if !dumb.connectRespSkipped {
 		dumb.connectRespSkipped = true
-		return len(buf), nil // throw away the HTTP OK response from the faux CONNECT request
+		return len(buf), nil
 	}
 	return dumb.Conn.Write(buf)
 }
