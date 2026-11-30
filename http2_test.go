@@ -48,7 +48,7 @@ func TestHTTP2ConnectFailure(t *testing.T) {
 			InsecureSkipVerify: true,
 			NextProtos:         []string{"h2"},
 		},
-	}).DialContext(context.Background(), "tcp", proxyURL.Host)
+	}).DialContext(t.Context(), "tcp", proxyURL.Host)
 	require.NoError(t, err)
 	defer conn.Close()
 
@@ -62,7 +62,7 @@ func TestHTTP2ConnectFailure(t *testing.T) {
 	client, err := tr.NewClientConn(conn)
 	require.NoError(t, err)
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodConnect, "https://fake-url.com", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, "https://fake-url.com", nil)
 	require.NoError(t, err)
 
 	resp, err := client.RoundTrip(req)
@@ -109,7 +109,7 @@ func TestMitmHTTP2ALPN(t *testing.T) {
 	defer proxySrv.Close()
 
 	client := createProxyClientH2(t, proxySrv.URL)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, backend.URL+"/test", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, backend.URL+"/test", nil)
 	require.NoError(t, err)
 
 	resp, err := client.Do(req)
@@ -152,7 +152,7 @@ func TestMitmHTTP2ALPNRequestFilter(t *testing.T) {
 	defer proxySrv.Close()
 
 	client := createProxyClientH2(t, proxySrv.URL)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, backend.URL+"/any", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, backend.URL+"/any", nil)
 	require.NoError(t, err)
 
 	resp, err := client.Do(req)
@@ -194,7 +194,7 @@ func TestMitmHTTP2ALPNConcurrentStreams(t *testing.T) {
 	defer proxySrv.Close()
 
 	client := createProxyClientH2(t, proxySrv.URL)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Create an initial HTTP/2 request to have only one CONNECT later
 	initialReq, err := http.NewRequestWithContext(ctx, http.MethodGet, backend.URL+"/", nil)
@@ -284,7 +284,7 @@ func TestMitmNoHTTP2WithHTTP1Client(t *testing.T) {
 		},
 	}
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, backend.URL+"/", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, backend.URL+"/", nil)
 	require.NoError(t, err)
 
 	resp, err := client.Do(req)
@@ -347,7 +347,7 @@ func TestMitmProxyHTTP1OriginHTTP2(t *testing.T) {
 		},
 	}
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	require.NoError(t, err)
@@ -396,12 +396,12 @@ func TestMitmH2C(t *testing.T) {
 	proxyURL, err := url.Parse(proxySrv.URL)
 	require.NoError(t, err)
 
-	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", proxyURL.Host)
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxyURL.Host)
 	require.NoError(t, err)
 	defer conn.Close()
 
 	// Manually establish a single CONNECT tunnel
-	connectReq, err := http.NewRequestWithContext(context.Background(), http.MethodConnect, "a.com:443", nil)
+	connectReq, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, "a.com:443", nil)
 	require.NoError(t, err)
 	require.NoError(t, connectReq.Write(conn))
 
@@ -425,7 +425,7 @@ func TestMitmH2C(t *testing.T) {
 		Transport: h2cTr,
 	}
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, uri.String(), nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, uri.String(), nil)
 	require.NoError(t, err)
 
 	resp, err := h2cClient.Do(req)
@@ -475,12 +475,12 @@ func TestMitmHTTP2Coalescing(t *testing.T) {
 	proxyURL, err := url.Parse(proxySrv.URL)
 	require.NoError(t, err)
 
-	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", proxyURL.Host)
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxyURL.Host)
 	require.NoError(t, err)
 	defer conn.Close()
 
 	// Manually establish a single CONNECT tunnel
-	connectReq, err := http.NewRequestWithContext(context.Background(), http.MethodConnect, "a.com:443", nil)
+	connectReq, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, "a.com:443", nil)
 	require.NoError(t, err)
 	require.NoError(t, connectReq.Write(conn))
 
@@ -493,13 +493,13 @@ func TestMitmHTTP2Coalescing(t *testing.T) {
 		InsecureSkipVerify: true,
 		NextProtos:         []string{"h2"},
 	})
-	require.NoError(t, tlsConn.HandshakeContext(context.Background()))
+	require.NoError(t, tlsConn.HandshakeContext(t.Context()))
 	tr := &http2.Transport{}
 	h2conn, err := tr.NewClientConn(tlsConn)
 	require.NoError(t, err)
 
 	// Host "a.com"
-	req1, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://a.com/test", nil)
+	req1, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://a.com/test", nil)
 	require.NoError(t, err)
 	resp1, err := h2conn.RoundTrip(req1)
 	require.NoError(t, err)
@@ -508,7 +508,7 @@ func TestMitmHTTP2Coalescing(t *testing.T) {
 	assert.Equal(t, "a.com", string(body1))
 
 	// Host "b.com", over the same HTTP/2 connection to the proxy
-	req2, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://b.com/test", nil)
+	req2, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://b.com/test", nil)
 	require.NoError(t, err)
 	resp2, err := h2conn.RoundTrip(req2)
 	require.NoError(t, err)
@@ -568,7 +568,7 @@ func TestConnectAcceptProxyOverHTTP2(t *testing.T) {
 
 	// CONNECT over H2: the pipe is the bidirectional tunnel body.
 	pr, pw := io.Pipe()
-	connectReq, err := http.NewRequestWithContext(context.Background(), http.MethodConnect,
+	connectReq, err := http.NewRequestWithContext(t.Context(), http.MethodConnect,
 		"https://"+targetURL.Host, pr)
 	require.NoError(t, err)
 
@@ -623,7 +623,7 @@ func TestMitmProxyOverHTTP2(t *testing.T) {
 	require.NoError(t, err)
 
 	pr, pw := io.Pipe()
-	connectReq, err := http.NewRequestWithContext(context.Background(), http.MethodConnect,
+	connectReq, err := http.NewRequestWithContext(t.Context(), http.MethodConnect,
 		"https://"+targetURL.Host, pr)
 	require.NoError(t, err)
 
@@ -641,7 +641,7 @@ func TestMitmProxyOverHTTP2(t *testing.T) {
 		ServerName: targetURL.Hostname(),
 		RootCAs:    caPool,
 	})
-	require.NoError(t, tlsTunnel.HandshakeContext(context.Background()))
+	require.NoError(t, tlsTunnel.HandshakeContext(t.Context()))
 
 	_, err = fmt.Fprintf(tlsTunnel, "GET / HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", targetURL.Host)
 	require.NoError(t, err)
@@ -671,7 +671,7 @@ func dialH2Proxy(t *testing.T, proxyURL string) *http2.ClientConn {
 			InsecureSkipVerify: true,
 			NextProtos:         []string{"h2"},
 		},
-	}).DialContext(context.Background(), "tcp", parsed.Host)
+	}).DialContext(t.Context(), "tcp", parsed.Host)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 

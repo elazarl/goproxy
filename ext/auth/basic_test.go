@@ -56,7 +56,7 @@ func TestBasicConnectAuthWithCurl(t *testing.T) {
 	proxy.OnRequest().HandleConnect(auth.BasicConnect(authRealm, validCredentials))
 	_, proxyServer := testutil.NewProxy(t, proxy)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
 	// CombinedOutput so that a curl error message shows up in the failure.
@@ -82,7 +82,7 @@ func TestBasicAuthWithCurl(t *testing.T) {
 	proxy.OnRequest().Do(auth.Basic(authRealm, validCredentials))
 	_, proxyServer := testutil.NewProxy(t, proxy)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
 	// CombinedOutput so that a curl error message shows up in the failure.
@@ -106,7 +106,7 @@ func TestBasicAuth(t *testing.T) {
 	client, _ := testutil.NewProxy(t, proxy)
 
 	newRequest := func() *http.Request {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, backend.URL, nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, backend.URL, nil)
 		require.NoError(t, err)
 		return req
 	}
@@ -153,7 +153,7 @@ func TestWithBrowser(t *testing.T) {
 		return user == browserUser && password == browserPassword
 	}))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt)
 	defer stop()
 
 	var listenConfig net.ListenConfig

@@ -71,7 +71,7 @@ func init() {
 
 func getCert(t *testing.T, c *tls.Conn) []byte {
 	t.Helper()
-	require.NoError(t, c.HandshakeContext(context.Background()), "cannot handshake")
+	require.NoError(t, c.HandshakeContext(t.Context()), "cannot handshake")
 	return c.ConnectionState().PeerCertificates[0].Raw
 }
 
@@ -83,7 +83,7 @@ func localFile(url string) string {
 // The caller must close the response body.
 func doGet(t *testing.T, client *http.Client, url string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestSimpleMitm(t *testing.T) {
 	proxy.OnRequest(goproxy.ReqHostIs("no such host exists")).HandleConnect(goproxy.AlwaysMitm)
 	client, l := testutil.NewProxy(t, proxy)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	c, err := (&tls.Dialer{
 		Config: &tls.Config{InsecureSkipVerify: true},
 	}).DialContext(ctx, "tcp", https.Listener.Addr().String())
@@ -321,7 +321,7 @@ func TestNoProxyHeaders(t *testing.T) {
 	defer s.Close()
 	client, _ := testutil.NewProxy(t, goproxy.NewProxyHttpServer())
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.URL, nil)
 	require.NoError(t, err)
 	req.Header.Add("Proxy-Connection", "close")
 	req.Header.Add("Proxy-Authenticate", "auth")
@@ -339,7 +339,7 @@ func TestNoProxyHeadersHttps(t *testing.T) {
 	proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
 	client, _ := testutil.NewProxy(t, proxy)
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.URL, nil)
 	require.NoError(t, err)
 	req.Header.Add("Proxy-Connection", "close")
 	resp, err := client.Do(req)
@@ -354,7 +354,7 @@ func TestRemoveProxyHeadersConnectionTokens(t *testing.T) {
 	}
 
 	t.Run("non-upgrade strips Upgrade and nominated headers", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/", nil)
 		req.Header.Set("Connection", "keep-alive")
 		req.Header.Set("Upgrade", "foo")
 		req.Header.Set("Keep-Alive", "timeout=5")
@@ -367,7 +367,7 @@ func TestRemoveProxyHeadersConnectionTokens(t *testing.T) {
 	})
 
 	t.Run("upgrade keeps only the upgrade token", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/", nil)
 		req.Header.Set("Connection", "keep-alive, Upgrade")
 		req.Header.Set("Upgrade", "tcp")
 		req.Header.Set("Keep-Alive", "timeout=5")
@@ -380,7 +380,7 @@ func TestRemoveProxyHeadersConnectionTokens(t *testing.T) {
 	})
 
 	t.Run("non-canonical keys are handled", func(t *testing.T) {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/", nil)
 		req.Header = http.Header{
 			"connection": {"upgrade"},
 			"upgrade":    {"tcp"},
@@ -425,7 +425,7 @@ func TestAcceptEncoding(t *testing.T) {
 			proxy.KeepAcceptEncoding = tc.keepAcceptEncoding
 			proxy.Tr.DisableCompression = tc.disableCompression
 			client, _ := testutil.NewProxy(t, proxy)
-			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.URL, nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.URL, nil)
 			require.NoError(t, err)
 			// fully control the Accept-Encoding header we send to the proxy
 			tr, ok := client.Transport.(*http.Transport)
@@ -445,7 +445,7 @@ func TestAcceptEncoding(t *testing.T) {
 func TestHeadReqHasContentLength(t *testing.T) {
 	client, _ := testutil.NewProxy(t, goproxy.NewProxyHttpServer())
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodHead, localFile("test_data/panda.png"), nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, localFile("test_data/panda.png"), nil)
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	require.NoError(t, err)
@@ -456,7 +456,7 @@ func TestHeadReqHasContentLength(t *testing.T) {
 // TestChunkedResponse checks that a chunked upstream body is de-chunked before
 // it reaches OnResponse handlers, and that a modified body is forwarded intact.
 func TestChunkedResponse(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -581,7 +581,7 @@ func TestGoproxyHijackConnect(t *testing.T) {
 		})
 	client, l := testutil.NewProxy(t, proxy)
 
-	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", l.Listener.Addr().String())
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", l.Listener.Addr().String())
 	require.NoError(t, err)
 	defer conn.Close()
 	buf := bufio.NewReader(conn)
@@ -595,7 +595,7 @@ func TestGoproxyHijackConnect(t *testing.T) {
 
 func readResponse(t *testing.T, buf *bufio.Reader) string {
 	t.Helper()
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
 	resp, err := http.ReadResponse(buf, req)
 	require.NoError(t, err)
@@ -633,7 +633,7 @@ func TestCurlMinusP(t *testing.T) {
 	})
 	_, l := testutil.NewProxy(t, proxy)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "curl", "-p", "-sS", "--proxy", l.URL, srv.URL+"/bobo")
@@ -742,7 +742,7 @@ func TestHttpsMitmURLRewrite(t *testing.T) {
 		client, _ := testutil.NewProxy(t, proxy)
 
 		fullURL := scheme + "://" + tc.Host + tc.RawPath
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, fullURL, nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fullURL, nil)
 		require.NoError(t, err)
 		if tc.AddOpaque {
 			req.URL.Scheme = scheme
@@ -1013,7 +1013,7 @@ func TestMITMRequestCancel(t *testing.T) {
 }
 
 func TestNewResponseProtoVersion(t *testing.T) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://example.com/", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/", nil)
 	require.NoError(t, err)
 
 	resp := goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden, "blocked")
@@ -1083,7 +1083,7 @@ func TestPersistentMitmRequest(t *testing.T) {
 			},
 		}
 
-		ctx := httptrace.WithClientTrace(context.Background(), trace)
+		ctx := httptrace.WithClientTrace(t.Context(), trace)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, backend.URL, nil)
 		require.NoError(t, err)
 
@@ -1131,12 +1131,12 @@ func TestMITMResponseHTTP2ProtoVersion(t *testing.T) {
 	_, proxySrv := testutil.NewProxy(t, proxy)
 
 	// Client talks HTTP/1.1 through the MITM proxy
-	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", proxySrv.Listener.Addr().String())
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxySrv.Listener.Addr().String())
 	require.NoError(t, err)
 	defer conn.Close()
 
 	// Send CONNECT
-	connectReq, err := http.NewRequestWithContext(context.Background(), http.MethodConnect, srv.URL, nil)
+	connectReq, err := http.NewRequestWithContext(t.Context(), http.MethodConnect, srv.URL, nil)
 	require.NoError(t, err)
 	require.NoError(t, connectReq.Write(conn))
 	br := bufio.NewReader(conn)
@@ -1146,10 +1146,10 @@ func TestMITMResponseHTTP2ProtoVersion(t *testing.T) {
 
 	// TLS handshake with the MITM'd proxy
 	tlsConn := tls.Client(conn, &tls.Config{InsecureSkipVerify: true})
-	require.NoError(t, tlsConn.HandshakeContext(context.Background()))
+	require.NoError(t, tlsConn.HandshakeContext(t.Context()))
 
 	// Send an HTTP/1.1 request through the tunnel
-	httpReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/test", nil)
+	httpReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/test", nil)
 	require.NoError(t, err)
 	require.NoError(t, httpReq.Write(tlsConn))
 
@@ -1239,7 +1239,7 @@ func TestNoTrailersUnchanged(t *testing.T) {
 func TestTransparentTunnelClosesClientConnOnTargetError(t *testing.T) {
 	// Target server: closes connection immediately after reading from client.
 	// This simulates a target IO error (timeout, connection reset).
-	targetListener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	targetListener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer targetListener.Close()
 
@@ -1257,7 +1257,7 @@ func TestTransparentTunnelClosesClientConnOnTargetError(t *testing.T) {
 	_, proxyServer := testutil.NewProxy(t, goproxy.NewProxyHttpServer())
 
 	// Connect to proxy.
-	clientConn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", proxyServer.Listener.Addr().String())
+	clientConn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxyServer.Listener.Addr().String())
 	require.NoError(t, err)
 	defer clientConn.Close()
 
@@ -1325,20 +1325,20 @@ func TestMitmConnectNormalizesDefaultPortInURL(t *testing.T) {
 		return nil, goproxy.TextResponse(req, "ok")
 	})
 
-	client, proxySrv := testutil.NewProxy(t, proxy)
+	_, proxySrv := testutil.NewProxy(t, proxy)
 
 	proxyURL, err := url.Parse(proxySrv.URL)
 	require.NoError(t, err)
-	client.Transport = &http.Transport{
+	client := &http.Client{Transport: &http.Transport{
 		Proxy: http.ProxyURL(proxyURL),
 		TLSClientConfig: &tls.Config{
 			InsecureSkipVerify: true,
 		},
 		// Forcefully disable HTTP/2 on the client to guarantee the use of the CONNECT method (HTTP/1.1).
 		TLSNextProto: make(map[string]func(authority string, c *tls.Conn) http.RoundTripper),
-	}
+	}}
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://example.com/bobo", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/bobo", nil)
 	require.NoError(t, err)
 
 	resp, err := client.Do(req)
@@ -1367,7 +1367,7 @@ func TestStreamingHeadersFlushedBeforeBody(t *testing.T) {
 			name = "http2-mitm"
 		}
 		t.Run(name, func(t *testing.T) {
-			eventCtx, cancelEvent := context.WithCancel(context.Background())
+			eventCtx, cancelEvent := context.WithCancel(t.Context())
 			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.WriteHeader(http.StatusOK)
@@ -1408,7 +1408,7 @@ func TestStreamingHeadersFlushedBeforeBody(t *testing.T) {
 			}
 
 			req, err := http.NewRequestWithContext(
-				context.Background(),
+				t.Context(),
 				http.MethodGet,
 				backend.URL+"/events",
 				http.NoBody,

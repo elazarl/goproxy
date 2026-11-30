@@ -19,7 +19,7 @@ const maximumDuration = 100 * time.Millisecond
 // so the limiter releases its slot and no goroutine is left behind.
 func newRequest(t *testing.T) *http.Request {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	return (&http.Request{Host: "test.com"}).WithContext(ctx)
 }
@@ -75,7 +75,7 @@ func TestConcurrentRequests(t *testing.T) {
 
 	t.Run("more than the limit but one request finishes", func(t *testing.T) {
 		limiter := limitation.ConcurrentRequests(1)
-		firstCtx, cancelFirst := context.WithCancel(context.Background())
+		firstCtx, cancelFirst := context.WithCancel(t.Context())
 		first := (&http.Request{Host: "test.com"}).WithContext(firstCtx)
 		requireDone(t, handleAsync(limiter, first), "first request took too long")
 

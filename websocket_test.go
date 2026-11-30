@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/elazarl/goproxy"
+	"github.com/elazarl/goproxy/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,25 +56,14 @@ func TestWebSocketMitm(t *testing.T) {
 	proxy.Tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
 
-	proxyServer := httptest.NewServer(proxy)
-	defer proxyServer.Close()
-
 	// Configure WebSocket client to use proxy
-	proxyURL, err := url.Parse(proxyServer.URL)
-	require.NoError(t, err)
+	client, _ := testutil.NewProxy(t, proxy)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
 	c, _, err := websocket.Dial(ctx, backend.URL, &websocket.DialOptions{
-		HTTPClient: &http.Client{
-			Transport: &http.Transport{
-				Proxy: http.ProxyURL(proxyURL),
-				TLSClientConfig: &tls.Config{
-					InsecureSkipVerify: true,
-				},
-			},
-		},
+		HTTPClient: client,
 	})
 	require.NoError(t, err)
 	defer func() {
@@ -170,7 +160,7 @@ func TestWebSocketMitmEarlyClientFrame(t *testing.T) {
 			// A raw client is required here: the bug only shows up when the first
 			// WebSocket frame is sent in the same write as the upgrade request.
 			var dialer net.Dialer
-			raw, err := dialer.DialContext(context.Background(), "tcp", proxyURL.Host)
+			raw, err := dialer.DialContext(t.Context(), "tcp", proxyURL.Host)
 			require.NoError(t, err)
 			defer func() {
 				_ = raw.Close()
@@ -185,7 +175,7 @@ func TestWebSocketMitmEarlyClientFrame(t *testing.T) {
 				InsecureSkipVerify: true,
 				ServerName:         backendURL.Hostname(),
 			})
-			require.NoError(t, conn.HandshakeContext(context.Background()))
+			require.NoError(t, conn.HandshakeContext(t.Context()))
 
 			upgrade := "GET / HTTP/1.1\r\n" +
 				"Host: " + backendURL.Host + "\r\n" +
@@ -257,7 +247,7 @@ func TestWebSocketHttpEarlyClientFrame(t *testing.T) {
 	// A raw client is required: the bug only shows up when the first WebSocket
 	// frame is sent in the same write as the upgrade request.
 	var dialer net.Dialer
-	raw, err := dialer.DialContext(context.Background(), "tcp", proxyURL.Host)
+	raw, err := dialer.DialContext(t.Context(), "tcp", proxyURL.Host)
 	require.NoError(t, err)
 	defer func() {
 		_ = raw.Close()
@@ -334,20 +324,10 @@ func TestGenericProtocolUpgrade(t *testing.T) {
 			proxy := goproxy.NewProxyHttpServer()
 			proxy.Tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 			proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
-			proxyServer := httptest.NewServer(proxy)
-			defer proxyServer.Close()
-
-			proxyURL, err := url.Parse(proxyServer.URL)
-			require.NoError(t, err)
-			client := &http.Client{
-				Transport: &http.Transport{
-					Proxy:           http.ProxyURL(proxyURL),
-					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-				},
-			}
+			client, _ := testutil.NewProxy(t, proxy)
 
 			req, err := http.NewRequestWithContext(
-				context.Background(),
+				t.Context(),
 				http.MethodPost,
 				backend.URL+"/exec",
 				http.NoBody,
@@ -419,19 +399,9 @@ func TestGenericProtocolUpgradeHalfClose(t *testing.T) {
 			proxy := goproxy.NewProxyHttpServer()
 			proxy.Tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 			proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
-			proxyServer := httptest.NewServer(proxy)
-			defer proxyServer.Close()
+			client, _ := testutil.NewProxy(t, proxy)
 
-			proxyURL, err := url.Parse(proxyServer.URL)
-			require.NoError(t, err)
-			client := &http.Client{
-				Transport: &http.Transport{
-					Proxy:           http.ProxyURL(proxyURL),
-					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-				},
-			}
-
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			req, err := http.NewRequestWithContext(
 				ctx,
@@ -506,19 +476,9 @@ func TestInvalidProtocolSwitchResponse(t *testing.T) {
 				proxy := goproxy.NewProxyHttpServer()
 				proxy.Tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 				proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
-				proxyServer := httptest.NewServer(proxy)
-				defer proxyServer.Close()
+				client, _ := testutil.NewProxy(t, proxy)
 
-				proxyURL, err := url.Parse(proxyServer.URL)
-				require.NoError(t, err)
-				client := &http.Client{
-					Transport: &http.Transport{
-						Proxy:           http.ProxyURL(proxyURL),
-						TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-					},
-				}
-
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
 				req, err := http.NewRequestWithContext(
 					ctx,
@@ -572,7 +532,7 @@ func TestMitmProtocolSwitchHeadHasNoContentLength(t *testing.T) {
 	require.NoError(t, err)
 
 	var dialer net.Dialer
-	raw, err := dialer.DialContext(context.Background(), "tcp", proxyURL.Host)
+	raw, err := dialer.DialContext(t.Context(), "tcp", proxyURL.Host)
 	require.NoError(t, err)
 	defer func() { _ = raw.Close() }()
 	require.NoError(t, raw.SetDeadline(time.Now().Add(5*time.Second)))
@@ -585,7 +545,7 @@ func TestMitmProtocolSwitchHeadHasNoContentLength(t *testing.T) {
 		InsecureSkipVerify: true,
 		ServerName:         backendURL.Hostname(),
 	})
-	require.NoError(t, conn.HandshakeContext(context.Background()))
+	require.NoError(t, conn.HandshakeContext(t.Context()))
 
 	_, err = fmt.Fprintf(conn,
 		"POST / HTTP/1.1\r\nHost: %s\r\nUpgrade: tcp\r\nConnection: Upgrade\r\n\r\n",
@@ -625,7 +585,7 @@ func TestHttpProtocolSwitchHeadHasNoContentLength(t *testing.T) {
 	require.NoError(t, err)
 
 	var dialer net.Dialer
-	raw, err := dialer.DialContext(context.Background(), "tcp", proxyURL.Host)
+	raw, err := dialer.DialContext(t.Context(), "tcp", proxyURL.Host)
 	require.NoError(t, err)
 	defer func() { _ = raw.Close() }()
 	require.NoError(t, raw.SetDeadline(time.Now().Add(5*time.Second)))
@@ -685,20 +645,10 @@ func TestGenericProtocolUpgradeHeaderTokens(t *testing.T) {
 			proxy := goproxy.NewProxyHttpServer()
 			proxy.Tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 			proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
-			proxyServer := httptest.NewServer(proxy)
-			defer proxyServer.Close()
-
-			proxyURL, err := url.Parse(proxyServer.URL)
-			require.NoError(t, err)
-			client := &http.Client{
-				Transport: &http.Transport{
-					Proxy:           http.ProxyURL(proxyURL),
-					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-				},
-			}
+			client, _ := testutil.NewProxy(t, proxy)
 
 			req, err := http.NewRequestWithContext(
-				context.Background(),
+				t.Context(),
 				http.MethodPost,
 				backend.URL+"/exec",
 				http.NoBody,
@@ -765,20 +715,10 @@ func TestGenericProtocolUpgradeServerFirst(t *testing.T) {
 			proxy := goproxy.NewProxyHttpServer()
 			proxy.Tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 			proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
-			proxyServer := httptest.NewServer(proxy)
-			defer proxyServer.Close()
-
-			proxyURL, err := url.Parse(proxyServer.URL)
-			require.NoError(t, err)
-			client := &http.Client{
-				Transport: &http.Transport{
-					Proxy:           http.ProxyURL(proxyURL),
-					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-				},
-			}
+			client, _ := testutil.NewProxy(t, proxy)
 
 			req, err := http.NewRequestWithContext(
-				context.Background(),
+				t.Context(),
 				http.MethodPost,
 				backend.URL+"/exec",
 				http.NoBody,
@@ -863,16 +803,9 @@ func TestProtocolUpgradeWithoutCloseWriteDoesNotHang(t *testing.T) {
 			Request: req,
 		}
 	})
-	proxyServer := httptest.NewServer(proxy)
-	defer proxyServer.Close()
+	client, _ := testutil.NewProxy(t, proxy)
 
-	proxyURL, err := url.Parse(proxyServer.URL)
-	require.NoError(t, err)
-	client := &http.Client{
-		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.com/upgrade", http.NoBody)
 	require.NoError(t, err)

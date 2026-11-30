@@ -1,7 +1,6 @@
 package goproxy_test
 
 import (
-	"context"
 	"crypto/tls"
 	"io"
 	"net/http"
@@ -88,7 +87,7 @@ func TestMitmBodilessResponseIsNotChunked(t *testing.T) {
 				defer client.CloseIdleConnections()
 
 				do := func() *http.Response {
-					req, err := http.NewRequestWithContext(context.Background(), tc.method, upstream.URL, http.NoBody)
+					req, err := http.NewRequestWithContext(t.Context(), tc.method, upstream.URL, http.NoBody)
 					require.NoError(t, err)
 					resp, err := client.Do(req)
 					require.NoError(t, err)
@@ -124,7 +123,7 @@ func TestMitmBodilessDirectResponseIsNotChunked(t *testing.T) {
 	client, _ := testutil.NewProxy(t, proxy)
 	defer client.CloseIdleConnections()
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodHead, upstream.URL, http.NoBody)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, upstream.URL, http.NoBody)
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	require.NoError(t, err)

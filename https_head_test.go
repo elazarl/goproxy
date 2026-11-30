@@ -1,14 +1,12 @@
 package goproxy_test
 
 import (
-	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,7 +64,7 @@ func TestMitmResponseStreamsSSE(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, upstream.URL, nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, upstream.URL, nil)
 		if err != nil {
 			result <- err
 			return
@@ -125,7 +123,7 @@ func TestMitmResponseHeadIsNotFragmented(t *testing.T) {
 	proxy.OnRequest(goproxy.ReqHostIs(upstream.Listener.Addr().String())).HandleConnect(goproxy.AlwaysMitm)
 
 	var writes atomic.Int32
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -133,13 +131,9 @@ func TestMitmResponseHeadIsNotFragmented(t *testing.T) {
 	}()
 	defer server.Close()
 
-	proxyURL := &url.URL{Scheme: "http", Host: ln.Addr().String()}
-	client := &http.Client{Transport: &http.Transport{
-		Proxy:           http.ProxyURL(proxyURL),
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	}}
+	client := testutil.NewProxyClient(t, "http://"+ln.Addr().String())
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, upstream.URL+"/", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, upstream.URL+"/", nil)
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	require.NoError(t, err)

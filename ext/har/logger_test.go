@@ -1,7 +1,6 @@
 package har_test
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +64,7 @@ func TestLoggerRecordsRequestMethod(t *testing.T) {
 			client := newLoggingProxyClient(t, logger)
 
 			req, err := http.NewRequestWithContext(
-				context.Background(),
+				t.Context(),
 				tc.method,
 				background.URL,
 				strings.NewReader(tc.body),

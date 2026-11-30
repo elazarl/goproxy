@@ -1,7 +1,6 @@
 package goproxy_test
 
 import (
-	"context"
 	"net"
 	"net/http"
 	"strings"
@@ -39,7 +38,7 @@ func TestIsLocalHost(t *testing.T) {
 				addr = net.JoinHostPort(host, port)
 			}
 			t.Run(addr, func(t *testing.T) {
-				req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr, http.NoBody)
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr, http.NoBody)
 				require.NoError(t, err)
 				assert.True(t, goproxy.IsLocalHost(req, nil))
 			})
