@@ -15,6 +15,13 @@ func (proxy *ProxyHttpServer) handleHttp(w http.ResponseWriter, r *http.Request)
 		proxy.NonproxyHandler.ServeHTTP(w, r)
 		return
 	}
+	// Bodyless HTTP/2 server requests arrive with a non-NoBody empty reader,
+	// making http.Transport treat outgoingLength as -1 (chunked). Normalize
+	// before request filters so handlers see http.NoBody and filter-attached
+	// bodies are preserved, mirroring net/http/httputil.ReverseProxy.
+	if r.ProtoMajor == 2 && r.ContentLength == 0 && r.Body != nil {
+		r.Body = http.NoBody
+	}
 	r, resp := proxy.filterRequest(r, ctx)
 
 	if resp == nil {

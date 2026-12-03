@@ -144,6 +144,15 @@ func (proxy *ProxyHttpServer) handleH2MitmStream(
 	defer finishRequest()
 	r = r.WithContext(reqCtx)
 
+	// Bodyless HTTP/2 server requests arrive with a non-NoBody empty reader,
+	// making http.Transport treat outgoingLength as -1. Normalize to
+	// http.NoBody before request filters so handlers see http.NoBody and
+	// filter-attached bodies with ContentLength == 0 are preserved, mirroring
+	// net/http/httputil.ReverseProxy.
+	if r.ContentLength == 0 {
+		r.Body = http.NoBody
+	}
+
 	ctx := &ProxyCtx{
 		Req:          r,
 		Session:      atomic.AddInt64(&proxy.sess, 1),
@@ -158,12 +167,6 @@ func (proxy *ProxyHttpServer) handleH2MitmStream(
 		removeH2HopByHopHeaders(req)
 		if !proxy.KeepHeader {
 			RemoveProxyHeaders(ctx, req)
-		}
-
-		// bodyless h2 requests arrive with a non-nil empty Body; forwarding as-is
-		// makes the upstream transport send a phantom body (-1). keep it bodyless.
-		if req.ContentLength == 0 {
-			req.Body = http.NoBody
 		}
 
 		var err error
