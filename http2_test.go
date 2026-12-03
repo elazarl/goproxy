@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -165,6 +167,79 @@ func TestMitmHTTP2ALPNRequestFilter(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "blocked-by-proxy", string(body))
+}
+
+func TestMitmHTTP2Bodyless(t *testing.T) {
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("X-Content-Length", strconv.FormatInt(r.ContentLength, 10))
+		_, _ = w.Write(body)
+	}))
+	backend.EnableHTTP2 = true
+	backend.StartTLS()
+	defer backend.Close()
+
+	newMitmH2Proxy := func(t *testing.T) (*goproxy.ProxyHttpServer, *http.Client) {
+		t.Helper()
+		proxy := goproxy.NewProxyHttpServer()
+		proxy.AllowHTTP2 = true
+		proxy.Tr = &http.Transport{
+			ForceAttemptHTTP2: true,
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true,
+				NextProtos:         []string{"h2"},
+			},
+		}
+		proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
+		proxySrv := httptest.NewServer(proxy)
+		client := createProxyClientH2(t, proxySrv.URL)
+		t.Cleanup(proxySrv.Close)
+		t.Cleanup(proxy.Tr.CloseIdleConnections)
+		t.Cleanup(client.CloseIdleConnections)
+		return proxy, client
+	}
+
+	t.Run("EmptyPost", func(t *testing.T) {
+		proxy, client := newMitmH2Proxy(t)
+		var sawNoBody atomic.Bool
+		proxy.OnRequest().DoFunc(func(req *http.Request, _ *goproxy.ProxyCtx) (*http.Request, *http.Response) {
+			sawNoBody.Store(req.Body == http.NoBody)
+			return req, nil
+		})
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, backend.URL+"/upload", http.NoBody)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.True(t, sawNoBody.Load(), "OnRequest should observe http.NoBody")
+		assert.Equal(t, "0", resp.Header.Get("X-Content-Length"))
+	})
+
+	t.Run("FilterReplacesBody", func(t *testing.T) {
+		proxy, client := newMitmH2Proxy(t)
+		proxy.OnRequest().DoFunc(func(req *http.Request, _ *goproxy.ProxyCtx) (*http.Request, *http.Response) {
+			req.Body = io.NopCloser(strings.NewReader("injected"))
+			return req, nil
+		})
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, backend.URL+"/upload", http.NoBody)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "injected", string(body))
+	})
 }
 
 func TestMitmHTTP2ALPNConcurrentStreams(t *testing.T) {
