@@ -4,7 +4,6 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
@@ -79,13 +78,13 @@ func SignHost(ca tls.Certificate, hosts []string) (cert *tls.Certificate, err er
 	}
 
 	var certpriv crypto.Signer
-	switch ca.PrivateKey.(type) {
+	switch pk := ca.PrivateKey.(type) {
 	case *rsa.PrivateKey:
 		if certpriv, err = rsa.GenerateKey(&csprng, 2048); err != nil {
 			return nil, err
 		}
 	case *ecdsa.PrivateKey:
-		if certpriv, err = ecdsa.GenerateKey(elliptic.P256(), &csprng); err != nil {
+		if certpriv, err = ecdsa.GenerateKey(pk.Curve, &csprng); err != nil {
 			return nil, err
 		}
 	case ed25519.PrivateKey:
