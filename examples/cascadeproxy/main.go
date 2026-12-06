@@ -5,9 +5,9 @@ import (
 	"encoding/base64"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/elazarl/goproxy"
 	"github.com/elazarl/goproxy/ext/auth"
@@ -17,6 +17,19 @@ const _proxyAuthHeader = "Proxy-Authorization"
 
 func SetBasicAuth(username, password string, req *http.Request) {
 	req.Header.Set(_proxyAuthHeader, "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
+}
+
+func serveProxy(name, addr string, handler http.Handler) {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("listen for %s proxy: %v", name, err)
+	}
+	log.Printf("serving %s proxy server at %s", name, addr)
+	go func() {
+		if err := http.Serve(listener, handler); err != nil {
+			log.Fatalf("serve %s proxy: %v", name, err)
+		}
+	}()
 }
 
 func main() {
@@ -29,8 +42,7 @@ func main() {
 		return subtle.ConstantTimeCompare([]byte(user), []byte(username)) == 1 &&
 			subtle.ConstantTimeCompare([]byte(pwd), []byte(password)) == 1
 	})
-	log.Println("serving end proxy server at localhost:8082")
-	go http.ListenAndServe("localhost:8082", endProxy)
+	serveProxy("end", "localhost:8082", endProxy)
 
 	// Start middle proxy server
 	middleProxy := goproxy.NewProxyHttpServer()
@@ -51,10 +63,7 @@ func main() {
 		SetBasicAuth(username, password, req)
 		return req, nil
 	}))
-	log.Println("serving middle proxy server at localhost:8081")
-	go http.ListenAndServe("localhost:8081", middleProxy)
-
-	time.Sleep(1 * time.Second)
+	serveProxy("middle", "localhost:8081", middleProxy)
 
 	// Make a single HTTP request, from client to internet, through the 2 proxies
 	middleProxyUrl := "http://localhost:8081"
