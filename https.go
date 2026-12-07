@@ -890,10 +890,12 @@ func (proxy *ProxyHttpServer) NewConnectDialToProxyWithHandler(
 				return nil, err
 			}
 
-			c, err = proxy.initializeTLSconnection(ctx, c, proxy.Tr.TLSClientConfig, u.Host)
+			tlsConn, err := proxy.initializeTLSconnection(ctx, c, proxy.Tr.TLSClientConfig, u.Host)
 			if err != nil {
+				_ = c.Close()
 				return nil, err
 			}
+			c = tlsConn
 
 			connectReq := &http.Request{
 				Method: http.MethodConnect,
@@ -967,6 +969,10 @@ func (proxy *ProxyHttpServer) initializeTLSconnection(
 	tlsConfig *tls.Config,
 	addr string,
 ) (net.Conn, error) {
+	if tlsConfig == nil {
+		// A transport without TLSClientConfig uses the default TLS settings, as http.Transport does.
+		tlsConfig = &tls.Config{}
+	}
 	// Infer target ServerName, it's a copy of implementation inside tls.Dial()
 	if tlsConfig.ServerName == "" {
 		colonPos := strings.LastIndex(addr, ":")
