@@ -180,6 +180,14 @@ func (proxy *ProxyHttpServer) handleH2MitmStream(
 	resp = proxy.filterResponse(resp, ctx)
 	defer resp.Body.Close()
 
+	// HTTP/2 does not support 101 Switching Protocols (RFC 9113 §8.6), so reject
+	// it instead of forwarding an invalid informational status.
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		ctx.Warnf("HTTP/2 MITM: ignoring 101 Switching Protocols response")
+		http.Error(w, "invalid protocol switch response", http.StatusBadGateway)
+		return
+	}
+
 	copyHeaders(w.Header(), resp.Header, proxy.KeepDestinationHeaders)
 
 	// If the body was replaced by a filter, drop Content-Length so

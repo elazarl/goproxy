@@ -126,6 +126,31 @@ func TestMitmHTTP2ALPN(t *testing.T) {
 	assert.True(t, respHandlerCalled, "OnResponse handler should be called")
 }
 
+func TestMitmHTTP2RejectsProtocolSwitch(t *testing.T) {
+	proxy := goproxy.NewProxyHttpServer()
+	proxy.AllowHTTP2 = true
+	proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
+	proxy.OnRequest().DoFunc(func(req *http.Request, _ *goproxy.ProxyCtx) (*http.Request, *http.Response) {
+		return req, &http.Response{
+			StatusCode: http.StatusSwitchingProtocols,
+			Header:     http.Header{"Connection": {"Upgrade"}, "Upgrade": {"websocket"}},
+			Body:       http.NoBody,
+			Request:    req,
+		}
+	})
+
+	proxySrv := httptest.NewServer(proxy)
+	defer proxySrv.Close()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/upgrade", http.NoBody)
+	require.NoError(t, err)
+	resp, err := createProxyClientH2(t, proxySrv.URL).Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+	assert.Empty(t, resp.Header.Get("Upgrade"))
+}
+
 func TestMitmHTTP2ALPNRequestFilter(t *testing.T) {
 	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("request should have been blocked by the proxy filter")
