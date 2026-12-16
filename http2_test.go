@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -657,6 +658,46 @@ func TestMitmProxyOverHTTP2(t *testing.T) {
 	assert.Contains(t, string(body), "hello-from-mitm-target")
 	assert.Equal(t, "intercepted", resp.Header.Get("X-Mitm-Proxy-H2"))
 	assert.True(t, mitmCalled)
+}
+
+func TestMitmHTTPUpgradeOverHTTP2UpstreamClose(t *testing.T) {
+	proxy := goproxy.NewProxyHttpServer()
+	proxy.OnRequest().HandleConnect(goproxy.AlwaysMitm)
+	proxy.OnRequest().DoFunc(func(req *http.Request, _ *goproxy.ProxyCtx) (*http.Request, *http.Response) {
+		return req, &http.Response{
+			StatusCode: http.StatusSwitchingProtocols,
+			Header:     http.Header{"Connection": {"Upgrade"}, "Upgrade": {"tcp"}},
+			Body: struct {
+				io.ReadCloser
+				io.Writer
+			}{io.NopCloser(strings.NewReader("hello")), io.Discard},
+			Request: req,
+		}
+	})
+
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodConnect, "example.com:80", pr)
+	req.Proto, req.ProtoMajor, req.ProtoMinor = "HTTP/2.0", 2, 0
+	rec := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		proxy.ServeHTTP(rec, req)
+		close(done)
+	}()
+
+	_, err := io.WriteString(pw, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+	require.NoError(t, err)
+
+	select {
+	case <-done:
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\nhello",
+			rec.Body.String())
+	case <-time.After(3 * time.Second):
+		t.Fatal("proxy hung waiting on client side of HTTP/2 CONNECT tunnel")
+	}
 }
 
 // dialH2Proxy connects to proxyURL over TLS, negotiates H2, and returns an

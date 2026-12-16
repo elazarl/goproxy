@@ -191,13 +191,14 @@ func (c *readBufferedConn) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// CloseWrite forwards a write-side shutdown to the wrapped connection when it
-// supports one, so upgraded streams can propagate a client half-close.
+// CloseWrite forwards a write-side shutdown to the wrapped connection, or
+// returns http.ErrNotSupported when unsupported so callers do not wait on a
+// half-close that was never sent, matching net/http's readWriteCloserBody.
 func (c *readBufferedConn) CloseWrite() error {
 	if cw, ok := c.Conn.(closeWriter); ok {
 		return cw.CloseWrite()
 	}
-	return nil
+	return fmt.Errorf("CloseWrite: %w", http.ErrNotSupported)
 }
 
 // ConnectAction enables the caller to override the standard connect flow.
